@@ -29,6 +29,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { parse, type ParseError } from "jsonc-parser";
 import { PROVIDER_BASE_URLS, type ModelProvider } from "@clipy/moments";
 import { ConfigError } from "./errors.js";
 import { configPath, envValue } from "./paths.js";
@@ -132,11 +133,17 @@ function readStored(path: string): StoredFile {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
-  } catch (error) {
-    // V8's message can quote part of the file, which may hold a key. Keep only the position.
-    const position = /position (\d+)/.exec(String((error as Error).message))?.[1];
-    const where = position ? ` at ${lineAndColumn(text, Number(position))}` : "";
-    throw new ConfigError(`The config file ${path} is not valid JSON${where}.`);
+  } catch {
+    // Locate syntax errors without exposing config contents or credentials.
+    const errors: ParseError[] = [];
+    parse(text, errors, {
+      disallowComments: true,
+      allowTrailingComma: false,
+    });
+
+    const position = errors[0]?.offset ?? text.length;
+    const where = lineAndColumn(text, position);
+    throw new ConfigError(`The config file ${path} is not valid JSON at ${where}.`);
   }
   const parsed = storedConfigSchema.safeParse(raw);
   if (!parsed.success) {
